@@ -1,4 +1,8 @@
+const path = require('node:path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
+
+// Resolve the bundled background from this file so the bot works from any cwd.
+const BACKGROUND_PATH = path.join(__dirname, '..', 'img', 'background.jpg');
 
 /**
  * 
@@ -9,7 +13,7 @@ async function generateBanner(avatarURL) {
     try {
 
         // Load background image
-        const bgImage = await loadImage('src/img/background.jpg');
+        const bgImage = await loadImage(BACKGROUND_PATH);
         const bgWidth = bgImage.width;
         const bgHeight = bgImage.height;
 
@@ -49,7 +53,7 @@ async function generateBanner(avatarURL) {
         ctx.drawImage(roundedImage, centerX, centerY, enlargedWidth, enlargedHeight);
         ctx.restore();
 
-        return canvas.encode('jpeg');
+        return await canvas.encode('jpeg');
     } catch (error) {
         console.error('Error editing picture:', error);
         return Buffer.alloc(0); // Return an empty buffer
