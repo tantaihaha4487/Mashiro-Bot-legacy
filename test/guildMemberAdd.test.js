@@ -14,29 +14,49 @@ const eventPath = path.join(__dirname, '..', 'src', 'events', 'guildMemberAdd.js
 const bannerPath = path.join(__dirname, '..', 'src', 'utils', 'profileBannerGenerater.js');
 const fakeConfigPath = path.join(__dirname, '__fake_config__.json');
 
-// Route the event's config.json require to an in-memory stub.
+// Route the event's config.json require to an in-memory stub, then restore
+// the resolver and cache so shared-process runs aren't polluted.
 const originalResolve = Module._resolveFilename;
-Module._resolveFilename = function (request, parent, ...rest) {
-    if (request === '../../config.json' && parent && parent.filename === eventPath) {
-        return fakeConfigPath;
-    }
-    return originalResolve.call(this, request, parent, ...rest);
-};
-const fakeConfig = new Module(fakeConfigPath);
-fakeConfig.filename = fakeConfigPath;
-fakeConfig.loaded = true;
-fakeConfig.exports = { MEMBER_ROLE_ID: FAKE_ROLE_ID };
-require.cache[fakeConfigPath] = fakeConfig;
-
-// Stub the banner generator so no canvas/network work happens here.
+const previousCache = new Map(
+    [fakeConfigPath, bannerPath, eventPath].map((p) => [p, require.cache[p]]),
+);
 let bannerImpl;
-const bannerStub = new Module(bannerPath);
-bannerStub.filename = bannerPath;
-bannerStub.loaded = true;
-bannerStub.exports = { generateBanner: (...args) => bannerImpl(...args) };
-require.cache[bannerPath] = bannerStub;
+let execute;
+try {
+    Module._resolveFilename = function (request, parent, ...rest) {
+        if (request === '../../config.json' && parent && parent.filename === eventPath) {
+            return fakeConfigPath;
+        }
+        return originalResolve.call(this, request, parent, ...rest);
+    };
+    const fakeConfig = new Module(fakeConfigPath);
+    fakeConfig.filename = fakeConfigPath;
+    fakeConfig.loaded = true;
+    fakeConfig.exports = { MEMBER_ROLE_ID: FAKE_ROLE_ID };
+    require.cache[fakeConfigPath] = fakeConfig;
 
-const { execute } = require(eventPath);
+    // Stub the banner generator so no canvas/network work happens here.
+    const bannerStub = new Module(bannerPath);
+    bannerStub.filename = bannerPath;
+    bannerStub.loaded = true;
+    bannerStub.exports = { generateBanner: (...args) => bannerImpl(...args) };
+    require.cache[bannerPath] = bannerStub;
+
+    // Force a fresh load so the event binds these stubs.
+    delete require.cache[eventPath];
+    ({ execute } = require(eventPath));
+} finally {
+    Module._resolveFilename = originalResolve;
+    for (const [p, prev] of previousCache) {
+        if (prev === undefined) delete require.cache[p];
+        else require.cache[p] = prev;
+    }
+}
+
+test('resolver and module cache are restored after load', () => {
+    assert.equal(Module._resolveFilename, originalResolve);
+    for (const [p, prev] of previousCache) assert.equal(require.cache[p], prev);
+});
 
 const BANNER = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
